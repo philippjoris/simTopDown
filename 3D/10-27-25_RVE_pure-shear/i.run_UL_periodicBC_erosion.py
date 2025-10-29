@@ -206,7 +206,7 @@ for j in range(nr_materials):
 # deformation gradient pure shear
 F = np.array(
         [
-            [1.0, (0.10/ninc), 0.0],
+            [1.0, (0.20/ninc), 0.0],
             [0.0, 1.0 / (1.0 + (0.10/ninc)), 0.0],
             [0.0, 0.0, 1.0]
         ]
