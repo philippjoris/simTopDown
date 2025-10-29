@@ -6,17 +6,16 @@ import GMatElastoPlasticFiniteStrainSimo.Cartesian3d as GMat
 import GooseFEM
 import numpy as np
 import os
-from srcTopDown.helper_functions.element_erosion import element_erosion_3D_PBC
 from srcTopDown.helper_functions.nodes_periodic import nodesPeriodic3D
 from srcTopDown.helper_functions.gmsh.parser_3D import parse_msh
 from srcTopDown.helper_functions.newton_raphson import newton_raphson_solve
-from srcTopDown.helper_functions.element_erosion import element_erosion_3D_PBC_multimat
+from srcTopDown.helper_functions.element_erosion import trial_erosion_3D_PBC_multimat
 import srcTopDown.plot_functions.RVE_plot_3d as pf
-import meshio
-
+import time
 # mesh
 # ----
-
+start_time = time.time()
+ 
 # define mesh
 print("running a GooseFEM static example...")
 mesh_file_name = "i.geo_composite_cube.msh2"
@@ -95,10 +94,9 @@ vector = GooseFEM.VectorPartitionedTyings(dofs, periodicity.Cdu, periodicity.Cdp
 
 # element definition
 for i in range(nr_materials):
-    elem[i] = GooseFEM.Element.Hex8.Quadrature(vector.AsElement(coor, conn[i]))
+    elem[i] = GooseFEM.Element.Hex8.Quadrature(vector.AsElement(coor, conn[i]))    
     elem0[i] = GooseFEM.Element.Hex8.Quadrature(vector.AsElement(coor, conn[i]))
 nipBulk = elem[0].nip
-
 # nodal quantities
 disp = np.zeros_like(coor)
 du = np.zeros_like(coor)  # iterative displacement update
@@ -144,6 +142,7 @@ mat[2] = GMat.LinearHardeningDamage2d(
     D2=np.ones([nelem[2], nipBulk])*0.2,
     D3=np.ones([nelem[2], nipBulk])*-1.7    
     )
+
 # allocate system matrix
 K = GooseFEM.MatrixPartitionedTyings(dofs, periodicity.Cdu, periodicity.Cdp)
 Solver = GooseFEM.MatrixPartitionedTyingsSolver()
@@ -171,7 +170,7 @@ args = parser.parse_args(sys.argv[1:])
 if args.plot:    
     import matplotlib.pyplot as plt
     plt.style.use(["goose", "goose-latex"])
-    pf.plot_materials(coor, conn, mat, args, labels=["Matrix", "Interface", "Particle"])
+    # pf.plot_materials(coor, conn, mat, args, labels=["Matrix", "Interface", "Particle"])
 
 
 # internal force of the right hand side per element and assembly
@@ -184,7 +183,7 @@ fres = fext - fint
 
 # solve
 # -----
-ninc = 1501
+ninc = 801
 max_iter = 50
 tangent = True
 
@@ -207,18 +206,16 @@ for j in range(nr_materials):
 # deformation gradient
 F = np.array(
         [
-            [1.0 + (0.15/ninc), 0.0, 0.0],
-            [0.0, 1.0 / (1.0 + (0.15/ninc)), 0.0],
+            [1.0 + (0.10/ninc), 0.0, 0.0],
+            [0.0, 1.0 / (1.0 + (0.10/ninc)), 0.0],
             [0.0, 0.0, 1.0]
         ]
     )
 
 # create HDF File
 keywords = ["stress", "strain", "damage", "failed_elements", "triaxiality"]
-    
+      
 for ilam, lam in enumerate(np.linspace(0.0, 1.0, ninc)):
-    if ilam == 5:
-        break
     #damage_prev = mat.D_damage.copy()
     #disp, elem, mat = element_erosion_3D_PBC(Solver, vector, conn, mat, damage_prev, elem, elem0, fe,                                                                      
     #                                                                fext, disp, elem_to_delete, K, fe, I2, coor)
@@ -239,27 +236,26 @@ for ilam, lam in enumerate(np.linspace(0.0, 1.0, ninc)):
     # element erosion
     if converged:
         for i in range(nr_materials):
-            failure = False
-            if (np.amax(mat[i].D_damage)) > 1:
-                failure = True
-            elem_failed = set()
-            for k, obj in enumerate(mat[i].D_damage):
-                    if any(IP >= 1 for IP in obj):
-                        elem_failed.add(k)
-                        failure = True
-            if failure:  
-                newly_failed = elem_failed - elem_failed_prev[i]
-                elem_failed_prev[i].update(elem_failed)
-                to_be_deleted[i].extend(list(newly_failed))
+            D = mat[i].D_damage  # keep original intact
 
-                print(f"INFO: Element(s) failed of material {i}: {to_be_deleted[i]}.")
+            # Create a mask for elements that are still alive
+            alive_mask = np.ones(D.shape[0], dtype=bool)
+            if elem_failed_prev[i]:
+                alive_mask[list(elem_failed_prev[i])] = False
 
-                while to_be_deleted[i]:
-                        elem_to_delete = to_be_deleted[i].pop(0)
-                        print( f"INFO: Deleting element {elem_to_delete}.")
-                        disp, elem, mat = element_erosion_3D_PBC_multimat(Solver, vector, conn, mat, damage_prev, elem, elem0, fe,                                                                      
-                                                                    fext, disp, elem_to_delete, K, fe, I2, coor, i)
-                        damage_prev[i] = mat[i].D_damage.copy()
+            # Check for failure only on alive elements
+            mask = np.any(D >= 1, axis=1) & alive_mask
+            newly_failed = set(np.nonzero(mask)[0])
+
+            if newly_failed:
+                # Update previously failed elements
+                elem_failed_prev[i].update(newly_failed)
+                to_be_deleted[i].extend(newly_failed)
+                print(f"INFO: Element(s) failed of material {i}: {list(newly_failed)}.")
+
+                disp, elem, mat = trial_erosion_3D_PBC_multimat(Solver, vector, conn, mat, damage_prev, elem, elem0, fe,                                                                      
+                                                                    fext, disp, newly_failed, K, fe, I2, coor, i)
+                damage_prev[i] = mat[i].D_damage.copy()
 
         # accumulate strains and stresses
         epseq[ilam] = np.average(GMat.Epseq(np.average(GMat.Strain(mat[0].F), axis=1)))
@@ -267,8 +263,9 @@ for ilam, lam in enumerate(np.linspace(0.0, 1.0, ninc)):
         print (f"Increment {ilam}/{ninc} converged at Iter {iter}, Residual = {res}")
         initial_guess = 0.3 * total_increment
 
-        plot_data = pf.prepare_plot_data(elem, mat, conn, coor, disp)
-        pf.write_XDMF(plot_data, keywords, ilam)
+        if ilam % 10 == 0:
+            plot_data = pf.prepare_plot_data(elem, mat, conn, coor, disp)
+            pf.write_XDMF(plot_data, keywords, ilam)
         continue
 
 
@@ -276,7 +273,10 @@ for ilam, lam in enumerate(np.linspace(0.0, 1.0, ninc)):
 # --- Write each increment as a separate XDMF file ---  
 
 
+end_time = time.time()
 
+elapsed_time = end_time - start_time
+print(f"Simulation took {elapsed_time:.2f} seconds.")
 
 if args.plot:
     plot_data = pf.prepare_plot_data(elem, mat, conn, coor, disp)

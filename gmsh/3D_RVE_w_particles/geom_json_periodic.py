@@ -16,15 +16,15 @@ import numpy as np
 
 # --- USER INPUTS ---
 # Outer cube size (L x L x L) in mm
-L_CUBE = 10.0
+L_CUBE = 40.0
 #
-n_elem_line = 10  # Number of elements along x
+n_elem_line = 40  # Number of elements along x
 #
 # Interface layer
 t_interface = L_CUBE/n_elem_line
 #
 # Side length of a single quadratic particle (l_particle x l_particle x l_particle)
-L_PARTICLE = 2.0
+L_PARTICLE = 3.0
 # Target volume fraction (VF) of the particle phase (e.20 for 20%)
 VF_TARGET = 0.04
 # *** Elements per side of the particle (determines grid size) ***
@@ -540,13 +540,13 @@ data_to_dump = {
 }
 
 try:
-    with open("i.geo_element_sets.json", "w") as f:
+    with open("i.geo_element_sets_40.json", "w") as f:
         json.dump(data_to_dump, f, indent=4) # 4-space indentation for readability
     print("Successfully wrote element sets and periodic node sets to i.geo_element_sets.json")
 except Exception as e:
     print(f"Error writing JSON file: {e}")
 
-gmsh.write("i.geo_composite_cube.msh2")
+gmsh.write("i.geo_composite_cube_40.msh2")
 
 # Launch the gmsh GUI to visualize the geometry and physical groups
 gmsh.fltk.run()
